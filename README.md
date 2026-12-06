@@ -90,7 +90,10 @@ All thresholds are in `src/lib/config.ts`.
    - `APP_SECRET`: a new long random value (`openssl rand -hex 32`); don't reuse your local one
    - `ADMIN_PASSWORD`: a strong password
    - `DATABASE_POOL_MAX`: `3`
-4. **Create the tables** from your machine, against the production database:
+4. **Create the tables:** production deploys do this automatically. The `vercel-build` script
+   (`scripts/vercel-build.mjs`) applies pending migrations before `next build`; preview deploys skip it.
+   To migrate or seed by hand instead, put Neon's direct connection string in `DATABASE_URL_UNPOOLED`
+   (Neon marks it sensitive, so `vercel env pull` only writes a placeholder) and run:
    ```bash
    npx vercel link
    npx vercel env pull .env.production.local --environment=production
