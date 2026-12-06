@@ -1,36 +1,89 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Hot Takes FC
 
-## Getting Started
+Voters pick the hotter of two Premier League hot takes. Every vote feeds a Glicko-2
+rating, and the ratings make up an all-time power ranking.
 
-First, run the development server:
+- **Voting:** anonymous, tracked with a random id in a cookie
+- **Ranking:** Glicko-2 ratings updated live; raw votes are the source of truth and can be replayed
+- **Admin:** a single password-protected panel to add, approve and retire takes
+- **Ready for user submissions:** `source`, `submitted_by` and `pending_review` status are in the schema, and the review queue is in the admin UI
+
+## Stack
+
+Next.js 16 (App Router, Cache Components) · PostgreSQL · Drizzle ORM · Tailwind CSS · Vitest
+
+## Getting started
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.example .env.local        # then fill in APP_SECRET and ADMIN_PASSWORD
+npm run db:migrate                # create tables
+npm run db:seed                   # 20 clubs + 40 starter takes (safe to re-run)
+npm run dev                       # http://localhost:3000, admin at /admin
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+| Script | What it does |
+|---|---|
+| `npm test` | Unit tests (Glicko-2 vs. the paper's worked example, matchmaking) |
+| `npm run db:generate` | Create a new migration after editing `src/db/schema.ts` |
+| `npm run db:migrate` | Apply migrations |
+| `npm run db:seed` | Upsert clubs and add missing starter takes |
+| `npm run ratings:rebuild` | Recompute all ratings by replaying every non-excluded vote |
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## How it works
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```
+POST /api/matchup  ── picks 2 approved takes, stores a matchup row, returns its id (the vote token)
+POST /api/vote     ── { matchupId, winnerId }: claims the matchup atomically, stores the vote,
+                      updates both ratings in the same transaction
+GET  /api/leaderboard
+/            vote UI (click or ← / →)
+/leaderboard all-time ranking; takes with < 10 votes are listed as "still being judged"
+/admin       add / approve / retire takes, review queue
+```
 
-## Learn More
+### Data model (`src/db/schema.ts`)
 
-To learn more about Next.js, take a look at the following resources:
+- `hot_takes`: text, `source` (admin|user), `status` (draft|pending_review|approved|rejected|retired)
+- `teams`, `hot_take_teams`: club tagging (many-to-many)
+- `matchups`: every pair handed out; the unguessable id is a single-use vote token
+- `votes`: **source of truth**; never deleted, bad votes get `excluded = true`
+- `take_ratings`: derived Glicko-2 state (rating, deviation, volatility, W/L)
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+### Ranking (`src/lib/glicko2.ts`)
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Each vote is a head-to-head game. Glicko-2 tracks a rating plus a *deviation* (uncertainty),
+so new takes move quickly, settle over time, and are marked provisional until they have 10 votes.
+Because every vote is stored, you can change the algorithm (for example, to a batch Bradley–Terry fit)
+and replay history with `npm run ratings:rebuild`.
 
-## Deploy on Vercel
+### Matchmaking (`src/lib/matchmaking.ts`)
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Take A is chosen weighted by uncertainty, which handles cold start. Take B is weighted towards
+a similar rating, because close contests give the most information. Pairs the voter saw
+recently are avoided, and left/right order is randomised.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+### Abuse protection
+
+- Votes need a valid, unused matchup issued to the same voter cookie, less than 60 minutes old
+- The winner must be one of the two takes in the matchup
+- Votes cast within 400 ms of the pair appearing are stored but excluded from ratings
+- Rate limits: 40 votes/min per voter and 150 votes/min per IP (IPs are stored only as salted hashes)
+
+All thresholds are in `src/lib/config.ts`.
+
+## Deployment notes
+
+- **Client IP:** per-IP limits read `X-Forwarded-For`. On Vercel, Cloudflare, or behind nginx or Caddy,
+  the platform sets this header. If you run `next start` exposed directly to the internet,
+  clients can spoof it, so put a reverse proxy in front that overwrites the header.
+- Set a long random `APP_SECRET` and a strong `ADMIN_PASSWORD` in production.
+- Any managed Postgres works (Neon, Supabase, RDS). Run `npm run db:migrate` on deploy.
+
+## Next steps
+
+1. **User submissions:** add accounts, then `POST /api/takes` → `status = 'pending_review'`, with
+   per-user limits, a profanity filter and near-duplicate detection. The review queue already exists.
+2. **Per-team leaderboards:** filter `getLeaderboard()` on `hot_take_teams`.
+3. **Per-season boards:** add a `season` column and filter both matchups and the leaderboard.
+4. **Nightly batch job:** run `ratings:rebuild` (or a Bradley–Terry fit) on a schedule.
