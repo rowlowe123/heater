@@ -11,9 +11,12 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node --env-file=.env.local ./node_modules/drizzle-kit/bin.cjs migrate",
     "db:seed": "tsx --env-file=.env.local scripts/seed.ts",
+    "db:migrate:prod": "node --env-file=.env.production.local ./node_modules/drizzle-kit/bin.cjs migrate",
+    "db:seed:prod": "tsx --env-file=.env.production.local scripts/seed.ts",
     "ratings:rebuild": "tsx --env-file=.env.local scripts/rebuild-ratings.ts"
   },
   "dependencies": {
+    "@vercel/functions": "^3.12.1",
     "drizzle-orm": "^0.45.4",
     "next": "16.5.0",
     "pg": "^8.23.1",

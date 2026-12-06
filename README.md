@@ -80,6 +80,29 @@ All thresholds are in `src/lib/config.ts`.
 - Set a long random `APP_SECRET` and a strong `ADMIN_PASSWORD` in production.
 - Any managed Postgres works (Neon, Supabase, RDS). Run `npm run db:migrate` on deploy.
 
+### Deploying to Vercel + Neon
+
+1. **Push to GitHub**, then in Vercel choose **Add New → Project** and import the repo.
+   The defaults (Next.js, `npm run build`) are correct.
+2. **Add the database:** in the Vercel project, open **Storage → Create Database → Neon** and connect
+   it to the project. This sets `DATABASE_URL` (pooled) and `DATABASE_URL_UNPOOLED` (direct) for you.
+3. **Set environment variables** in **Settings → Environment Variables** (Production and Preview):
+   - `APP_SECRET`: a new long random value (`openssl rand -hex 32`); don't reuse your local one
+   - `ADMIN_PASSWORD`: a strong password
+   - `DATABASE_POOL_MAX`: `3`
+4. **Create the tables** from your machine, against the production database:
+   ```bash
+   npx vercel link
+   npx vercel env pull .env.production.local --environment=production
+   npm run db:migrate:prod           # uses DATABASE_URL_UNPOOLED
+   npm run db:seed:prod              # optional: starter clubs and takes
+   ```
+   `.env.production.local` holds production secrets. It is git-ignored; delete it when you're done.
+5. **Deploy:** redeploy from the Vercel dashboard (or push to `main`). Check `/`, `/leaderboard` and `/admin`.
+
+After a schema change, run `npm run db:generate`, commit the migration, and run `npm run db:migrate:prod`
+**before** pushing the code that depends on it.
+
 ## Next steps
 
 1. **User submissions:** add accounts, then `POST /api/takes` → `status = 'pending_review'`, with
